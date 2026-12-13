@@ -24,10 +24,16 @@ import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
+import org.wso2.config.mapper.model.Context;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class ReferenceResolverTest {
@@ -114,6 +120,37 @@ public class ReferenceResolverTest {
         } catch (ConfigParserException e) {
             Assert.assertTrue(e.getMessage().contains("Secret references can't be resolved for b.d.d"));
         }
+    }
+
+    @Test
+    public void testResolveReferenceInsideArrayOfTables() throws ConfigParserException, IOException {
+
+        Path configDirectory = Files.createTempDirectory("reference-resolver");
+        Path configFile = configDirectory.resolve("deployment.toml");
+        String config = "[keystore]\n"
+                + "file_name = \"wso2carbon.jks\"\n"
+                + "\n"
+                + "[[custom_transport.listener]]\n"
+                + "port = 8280\n"
+                + "keystore.file_name = \"$ref{keystore.file_name}\"\n";
+        Files.write(configFile, config.getBytes(StandardCharsets.UTF_8));
+        ConfigParser.ConfigPaths.setPaths(configFile.toString(), configDirectory.toString(),
+                configDirectory.toString());
+
+        Context context = new Context();
+        TomlParser.parse(context);
+        ReferenceResolver.resolve(context);
+
+        Object listeners = context.getTemplateData().get("custom_transport.listener");
+        Assert.assertTrue(listeners instanceof List, "An array of tables should be parsed as a list");
+        Map<String, Object> listener = (Map<String, Object>) ((List) listeners).get(0);
+        Assert.assertEquals(listener.get("keystore.file_name"), "wso2carbon.jks",
+                "A reference inside an array of tables should be resolved");
+        Assert.assertEquals(context.getTemplateData().get("keystore.file_name"), "wso2carbon.jks",
+                "A reference outside an array of tables should still be resolved");
+
+        Files.delete(configFile);
+        Files.delete(configDirectory);
     }
 
     @DataProvider(name = "contextProvider")

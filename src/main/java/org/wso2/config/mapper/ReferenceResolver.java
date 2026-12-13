@@ -128,17 +128,7 @@ public class ReferenceResolver {
         Map<String, Set<String>> unresolvedKeys = new LinkedHashMap<>();
         Map<String, Set<String>> valuesToResolve = new LinkedHashMap<>();
 
-        context.forEach((key, value) -> {
-            if (value instanceof String) {
-                extractPlaceholdersFromString(key, (String) value, unresolvedKeys, valuesToResolve);
-            } else if (value instanceof ArrayList) {
-                for (Object elementItem : (ArrayList) value) {
-                    if (elementItem instanceof String) {
-                        extractPlaceholdersFromString(key, (String) elementItem, unresolvedKeys, valuesToResolve);
-                    }
-                }
-            }
-        });
+        context.forEach((key, value) -> extractPlaceholders(key, value, unresolvedKeys, valuesToResolve));
 
         boolean atLeastOneResolved = true;
 
@@ -160,6 +150,31 @@ public class ReferenceResolver {
         if (!valuesToResolve.isEmpty()) {
             throw new ConfigParserException("References can't be resolved for " +
                     StringUtils.join(unresolvedKeys.keySet(), ","));
+        }
+    }
+
+    /**
+     * Extracts the placeholder references of a configuration value. Lists and maps are walked as well, so that
+     * references inside an array of tables (eg: [[custom_transport.listener]]) are found too.
+     *
+     * @param key             The key of the configuration
+     * @param value           The value of the configuration
+     * @param unresolvedKeys  The map which maintains keys with placeholders and on which config they depend on
+     * @param valuesToResolve The map which maintains the placeholder references and the keys that depend on those
+     */
+    private static void extractPlaceholders(String key, Object value, Map<String, Set<String>> unresolvedKeys,
+                                            Map<String, Set<String>> valuesToResolve) {
+
+        if (value instanceof String) {
+            extractPlaceholdersFromString(key, (String) value, unresolvedKeys, valuesToResolve);
+        } else if (value instanceof Map) {
+            for (Object nestedValue : ((Map) value).values()) {
+                extractPlaceholders(key, nestedValue, unresolvedKeys, valuesToResolve);
+            }
+        } else if (value instanceof List) {
+            for (Object element : (List) value) {
+                extractPlaceholders(key, element, unresolvedKeys, valuesToResolve);
+            }
         }
     }
 
@@ -326,27 +341,44 @@ public class ReferenceResolver {
             throw new ConfigParserException("Configuration with key " + key + " doesn't exist");
         }
         for (String k : dependentKeys) {
-            Object existingValue = context.get(k);
-            if (value instanceof List) {
-                context.put(k, value);
-            } else if (value instanceof Boolean) {
-                context.put(k, value);
-            } else if (existingValue instanceof String) {
-                existingValue = ((String) existingValue).replaceAll(Pattern.quote(
-                        CONF_PLACEHOLDER_PREFIX + key + PLACEHOLDER_SUFFIX),
-                        Matcher.quoteReplacement(value.toString()));
-                context.put(k, existingValue);
-            } else if (existingValue instanceof ArrayList) {
-                ArrayList<String> modifiedValueList = new ArrayList<>();
-                for (String item : (ArrayList<String>) existingValue) {
-                    item = item.replaceAll(Pattern.quote(
-                            CONF_PLACEHOLDER_PREFIX + key + PLACEHOLDER_SUFFIX),
-                            Matcher.quoteReplacement(value.toString()));
-                    modifiedValueList.add(item);
-                }
-                context.put(k, modifiedValueList);
-            }
+            context.put(k, replacePlaceholders(context.get(k), key, value));
         }
+    }
+
+    /**
+     * Replaces the placeholder of the given key with the resolved value, in a configuration value that can be a
+     * string, a map or a list of either.
+     *
+     * @param existingValue The value to replace the placeholders in
+     * @param key           The resolved key on which the value depends on
+     * @param value         The resolved value of the key
+     * @return The value with the placeholders replaced
+     */
+    private static Object replacePlaceholders(Object existingValue, String key, Object value) {
+
+        String literalPlaceholder = CONF_PLACEHOLDER_PREFIX + key + PLACEHOLDER_SUFFIX;
+        String placeholder = Pattern.quote(literalPlaceholder);
+        if (existingValue instanceof String) {
+            if (literalPlaceholder.equals(existingValue) && (value instanceof List || value instanceof Boolean)) {
+                // The value is the reference and nothing else, so keep the resolved list or boolean as it is
+                // instead of stringifying it. This used to be decided on the enclosing key, which replaced a whole
+                // table when the reference sat on one of its fields; deciding it here keeps it to that value.
+                return value;
+            }
+            return ((String) existingValue).replaceAll(placeholder, Matcher.quoteReplacement(value.toString()));
+        } else if (existingValue instanceof Map) {
+            Map<String, Object> replacedMap = new LinkedHashMap<>();
+            ((Map<?, ?>) existingValue).forEach((nestedKey, nestedValue) -> replacedMap.put(
+                    String.valueOf(nestedKey), replacePlaceholders(nestedValue, key, value)));
+            return replacedMap;
+        } else if (existingValue instanceof List) {
+            List<Object> replacedList = new ArrayList<>();
+            for (Object element : (List) existingValue) {
+                replacedList.add(replacePlaceholders(element, key, value));
+            }
+            return replacedList;
+        }
+        return existingValue;
     }
 
     /**
