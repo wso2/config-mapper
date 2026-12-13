@@ -341,14 +341,7 @@ public class ReferenceResolver {
             throw new ConfigParserException("Configuration with key " + key + " doesn't exist");
         }
         for (String k : dependentKeys) {
-            Object existingValue = context.get(k);
-            if (value instanceof List) {
-                context.put(k, value);
-            } else if (value instanceof Boolean) {
-                context.put(k, value);
-            } else {
-                context.put(k, replacePlaceholders(existingValue, key, value));
-            }
+            context.put(k, replacePlaceholders(context.get(k), key, value));
         }
     }
 
@@ -363,8 +356,15 @@ public class ReferenceResolver {
      */
     private static Object replacePlaceholders(Object existingValue, String key, Object value) {
 
-        String placeholder = Pattern.quote(CONF_PLACEHOLDER_PREFIX + key + PLACEHOLDER_SUFFIX);
+        String literalPlaceholder = CONF_PLACEHOLDER_PREFIX + key + PLACEHOLDER_SUFFIX;
+        String placeholder = Pattern.quote(literalPlaceholder);
         if (existingValue instanceof String) {
+            if (literalPlaceholder.equals(existingValue) && (value instanceof List || value instanceof Boolean)) {
+                // The value is the reference and nothing else, so keep the resolved list or boolean as it is
+                // instead of stringifying it. This used to be decided on the enclosing key, which replaced a whole
+                // table when the reference sat on one of its fields; deciding it here keeps it to that value.
+                return value;
+            }
             return ((String) existingValue).replaceAll(placeholder, Matcher.quoteReplacement(value.toString()));
         } else if (existingValue instanceof Map) {
             Map<String, Object> replacedMap = new LinkedHashMap<>();
