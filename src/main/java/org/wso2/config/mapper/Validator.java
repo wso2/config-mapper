@@ -29,6 +29,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -103,7 +104,7 @@ public class Validator {
             for (Map.Entry<String, Object> entry : valuesToMatch.entrySet()) {
                 if (configurationValues.containsKey(entry.getKey())) {
                     Object configValue = configurationValues.get(entry.getKey());
-                    if (!configValue.equals(entry.getValue())) {
+                    if (!conditionValueMatches(configValue, entry.getValue())) {
                         if (log.isDebugEnabled()) {
                             log.debug(String.format("Condition doesn't match for %s, not enforcing rule. Expected %s " +
                                                     "for rule, was %s", entry.getKey(), configValue, entry.getValue()));
@@ -139,6 +140,34 @@ public class Validator {
 
             }
 
+        }
+    }
+
+    /**
+     * Compares the value a rule's condition names with the value in the configuration. Numbers are compared by
+     * value, because the rule file and the configuration do not carry the same numeric type: JSON numbers are
+     * read as {@link Double}, while the configuration keeps the type its own parser produced, such as {@link Long}.
+     *
+     * @param configValue value from the configuration.
+     * @param ruleValue   value named by the rule's condition.
+     * @return true if the two values are the same for the purpose of the condition.
+     */
+    private static boolean conditionValueMatches(Object configValue, Object ruleValue) {
+
+        if (configValue instanceof Number && ruleValue instanceof Number) {
+            BigDecimal fromConfig = toBigDecimal((Number) configValue);
+            BigDecimal fromRule = toBigDecimal((Number) ruleValue);
+            return fromConfig != null && fromRule != null && fromConfig.compareTo(fromRule) == 0;
+        }
+        return configValue.equals(ruleValue);
+    }
+
+    private static BigDecimal toBigDecimal(Number number) {
+
+        try {
+            return new BigDecimal(number.toString());
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
